@@ -13,55 +13,90 @@ on:
 permissions:
   contents: read
 
-env:
-  GODOT_VERSION: 4.4.1
-
 jobs:
   build:
     name: Build ECHOES APK
     runs-on: ubuntu-24.04
 
-    container:
-      image: barichello/godot-ci:4.4.1
-
     steps:
-      - name: Checkout source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Prepare Godot Android environment
-        shell: bash
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android components
         run: |
-          mkdir -p "$HOME/.config"
-          mkdir -p "$HOME/.local/share/godot/export_templates"
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmdline-tools;latest"
 
-          if [ -d /root/.config/godot ] && [ ! -d "$HOME/.config/godot" ]; then
-            mv /root/.config/godot "$HOME/.config/godot"
-          fi
+      - name: Install Godot
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q Godot_v4.4.1-stable_linux.x86_64.zip
+          chmod +x Godot_v4.4.1-stable_linux.x86_64
+          echo "$GITHUB_WORKSPACE" >> "$GITHUB_PATH"
 
-          if [ -d "/root/.local/share/godot/export_templates/${GODOT_VERSION}.stable" ] && [ ! -d "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable" ]; then
-            mv "/root/.local/share/godot/export_templates/${GODOT_VERSION}.stable" "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          fi
+      - name: Install Godot Android templates
+        run: |
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz
+          unzip -q Godot_v4.4.1-stable_export_templates.tpz -d templates
+          cp -r templates/templates/. "$HOME/.local/share/godot/export_templates/4.4.1.stable/"
 
-      - name: Extract ECHOES project
-        shell: bash
+      - name: Create debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Configure Android export
+        run: |
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Extract project
         run: |
           unzip -q EchoesGame-Project.zip -d source
           test -f source/EchoesGame/project.godot
           test -f source/EchoesGame/export_presets.cfg
 
-      - name: Export Android APK
-        shell: bash
+      - name: Import and export APK
         run: |
           mkdir -p build
-          godot --headless --verbose \
-            --path "$GITHUB_WORKSPACE/source/EchoesGame" \
-            --export-debug "Android" \
-            "$GITHUB_WORKSPACE/build/echoes-debug.apk"
+          ./Godot_v4.4.1-stable_linux.x86_64 \
+            --headless --editor \
+            --path source/EchoesGame --quit
+
+          ./Godot_v4.4.1-stable_linux.x86_64 \
+            --headless \
+            --path source/EchoesGame \
+            --export-debug Android \
+            "$GITHUB_WORKSPACE/build/ECHOES.apk"
+
+          test -s build/ECHOES.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ECHOES-Android-APK
-          path: build/echoes-debug.apk
+          path: build/ECHOES.apk
           if-no-files-found: error
           retention-days: 14
